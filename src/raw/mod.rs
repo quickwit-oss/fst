@@ -391,6 +391,58 @@ impl<Data: Deref<Target = [u8]>> Fst<Data> {
         }
     }
 
+    /// Returns the output of the smallest key greater than or equal to `key`,
+    /// or `None` if `key` is greater than every key in the FST.
+    ///
+    /// Walks the FST using fixed stack memory and returns only the output.
+    /// Use `range().ge(key)` when you also need the matched key or subsequent
+    /// keys.
+    ///
+    /// Tracks the current node, accumulated output, and the deepest node along
+    /// the matched prefix that has a transition after the matched byte. On a
+    /// missing byte, takes the smallest transition greater than that byte at
+    /// the current node or jumps to the saved branch, then follows transition
+    /// `0` until a final node.
+    pub fn get_ge<B: AsRef<[u8]>>(&self, key: B) -> Option<Output> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut node = self.root();
+        let mut out = Output::zero();
+        let mut next_greater = None;
+
+        for &byte in key.as_ref() {
+            match node.search_input(byte) {
+                Ok(i) => {
+                    if i + 1 < node.len() {
+                        next_greater = Some((node, i + 1, out));
+                    }
+                    let t = node.transition(i);
+                    out = out.cat(t.out);
+                    node = self.node(t.addr);
+                }
+                Err(i) => {
+                    let (branch, idx, branch_out) = if i < node.len() {
+                        (node, i, out)
+                    } else {
+                        next_greater?
+                    };
+                    let t = branch.transition(idx);
+                    out = branch_out.cat(t.out);
+                    node = self.node(t.addr);
+                    break;
+                }
+            }
+        }
+
+        while !node.is_final() {
+            let t = node.transition(0);
+            out = out.cat(t.out);
+            node = self.node(t.addr);
+        }
+        Some(out.cat(node.final_output()))
+    }
+
     /// Returns true if and only if the given key is in this FST.
     pub fn contains_key<B: AsRef<[u8]>>(&self, key: B) -> bool {
         let mut node = self.root();
@@ -1035,23 +1087,17 @@ impl<'f, A: Automaton> StreamWithState<'f, A> {
     // The first transition that is in a bound for a given node.
     #[inline]
     fn transition_within_bound(&self, node: &Node<'f>, bound: u8) -> Option<usize> {
-        let mut trans;
-        if let Some(t) = self.starting_transition(&node) {
-            trans = t;
+        if !self.reversed {
+            let next_idx = match node.search_input(bound) {
+                Ok(i) => i + 1,
+                Err(i) => i,
+            };
+            (next_idx < node.len()).then_some(next_idx)
         } else {
-            return None;
-        }
-        loop {
-            let transition = node.transition(trans);
-            if (!self.reversed && transition.inp > bound)
-                || (self.reversed && transition.inp < bound)
-            {
-                return Some(trans);
-            } else if let Some(t) = self.next_transition(&node, trans) {
-                trans = t;
-            } else {
-                return None;
-            }
+            let idx = match node.search_input(bound) {
+                Ok(i) | Err(i) => i,
+            };
+            idx.checked_sub(1)
         }
     }
 

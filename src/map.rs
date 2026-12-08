@@ -124,6 +124,30 @@ impl<Data: Deref<Target = [u8]>> Map<Data> {
         self.0.get(key).map(|output| output.value())
     }
 
+    /// Returns the value of the smallest key greater than or equal to `key`,
+    /// or `None` if `key` is greater than every key in the map.
+    ///
+    /// Walks the FST using fixed stack memory and returns only the value.
+    /// Use `map.range().ge(key)` when you also need the matched key or
+    /// subsequent keys.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use tantivy_fst::Map;
+    ///
+    /// let map = Map::from_iter(vec![("ba", 1), ("bad", 2), ("cat", 3)]).unwrap();
+    ///
+    /// assert_eq!(map.get_ge("b"), Some(1));
+    /// assert_eq!(map.get_ge("ba"), Some(1));
+    /// assert_eq!(map.get_ge("baa"), Some(2));
+    /// assert_eq!(map.get_ge("bz"), Some(3));
+    /// assert_eq!(map.get_ge("d"), None);
+    /// ```
+    pub fn get_ge<K: AsRef<[u8]>>(&self, key: K) -> Option<u64> {
+        self.0.get_ge(key).map(|output| output.value())
+    }
+
     /// Return a lexicographically ordered stream of all key-value pairs in
     /// this map.
     ///

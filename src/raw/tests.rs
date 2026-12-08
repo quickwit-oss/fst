@@ -899,6 +899,125 @@ fn bytes_written() {
     assert_eq!(counted_len + footer_size, fst1_len);
 }
 
+#[test]
+fn test_get_ge_edge_cases() {
+    use std::collections::BTreeMap;
+
+    // Empty FST
+    let empty: Fst = fst_map(Vec::<(&str, u64)>::new()).into();
+    assert_eq!(empty.get_ge(b""), None);
+    assert_eq!(empty.get_ge(b"a"), None);
+
+    // Only empty key
+    let only_empty: Fst = fst_map(vec![("", 42)]).into();
+    assert_eq!(only_empty.get_ge(b""), Some(Output::new(42)));
+    assert_eq!(only_empty.get_ge(b"\x00"), None);
+
+    // Empty key plus non-empty keys
+    let key_values: Vec<(&[u8], u64)> = vec![
+        (b"", 10),
+        (b"ba", 20),
+        (b"baa", 30),
+        (b"bad", 40),
+        (b"cat", 50),
+    ];
+    let fst_with_empty: Fst = fst_map(key_values.clone()).into();
+    let reference_map: BTreeMap<&[u8], u64> = key_values.into_iter().collect();
+    let query_keys: &[&[u8]] = &[
+        b"", b"\x00", b"a", b"b", b"ba", b"ba\x00", b"baa", b"baaa", b"bab", b"bad", b"bae",
+        b"bz", b"c", b"ca", b"cat", b"cata", b"d",
+    ];
+    for &query_key in query_keys {
+        let expected = reference_map
+            .range(query_key..)
+            .next()
+            .map(|(_, &v)| Output::new(v));
+        assert_eq!(
+            fst_with_empty.get_ge(query_key),
+            expected,
+            "query_key={query_key:?}"
+        );
+    }
+
+    // Node with more than TRANS_INDEX_THRESHOLD transitions, verifying both
+    // forward (`get_ge`) and backward (`le`) bounds against BTreeMap.
+    let mut builder = Builder::memory();
+    let dense_reference: BTreeMap<Vec<u8>, u64> = (0u8..=200)
+        .step_by(2)
+        .enumerate()
+        .map(|(i, first_byte)| (vec![first_byte, b'x'], (i as u64 + 1) * 7))
+        .collect();
+    for (k, v) in &dense_reference {
+        builder.insert(k, *v).unwrap();
+    }
+    let dense_fst = Fst::new(builder.into_inner().unwrap()).unwrap();
+    for first_byte in 0u8..=255 {
+        for suffix in [&[][..], &[b'a'], &[b'x'], &[b'z']] {
+            let mut query_key = vec![first_byte];
+            query_key.extend_from_slice(suffix);
+            let expected_ge = dense_reference
+                .range(query_key.clone()..)
+                .next()
+                .map(|(_, &v)| Output::new(v));
+            assert_eq!(
+                dense_fst.get_ge(&query_key),
+                expected_ge,
+                "ge query_key={query_key:?}"
+            );
+            let expected_le = dense_reference
+                .range(..=query_key.clone())
+                .next_back()
+                .map(|(_, &v)| Output::new(v));
+            let actual_le = dense_fst
+                .range()
+                .le(&query_key)
+                .backward()
+                .into_stream()
+                .next()
+                .map(|(_, v)| v);
+            assert_eq!(actual_le, expected_le, "le query_key={query_key:?}");
+        }
+    }
+}
+
+proptest::proptest! {
+    #[test]
+    fn proptest_get_ge_matches_btree_map(
+        reference_map in proptest::collection::btree_map(
+            proptest::collection::vec(0u8..=5, 0..=5),
+            0u64..100_000,
+            0..40,
+        ),
+        query_keys in proptest::collection::vec(
+            proptest::collection::vec(0u8..=6, 0..=6),
+            1..20,
+        ),
+    ) {
+        let mut builder = Builder::memory();
+        for (k, v) in &reference_map {
+            builder.insert(k, *v).unwrap();
+        }
+        let fst = Fst::new(builder.into_inner().unwrap()).unwrap();
+        for query_key in &query_keys {
+            let expected = reference_map
+                .range(query_key.clone()..)
+                .next()
+                .map(|(_, &v)| Output::new(v));
+            assert_eq!(fst.get_ge(query_key), expected, "query_key={query_key:?}");
+            let range_first_output = fst
+                .range()
+                .ge(query_key)
+                .into_stream()
+                .next()
+                .map(|(_, v)| v);
+            assert_eq!(
+                range_first_output, expected,
+                "stream query_key={query_key:?}"
+            );
+        }
+    }
+}
+
 #[cfg(feature = "regex")]
 macro_rules! test_range_with_aut {
     (

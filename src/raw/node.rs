@@ -159,6 +159,28 @@ impl<'f> Node<'f> {
         }
     }
 
+    /// Searches this node's sorted transitions for `b`.
+    ///
+    /// Returns `Ok(i)` if transition `i` has input `b`, or `Err(i)` with the
+    /// index of the first transition whose input is greater than `b`
+    /// (`self.len()` if all transitions are less than `b`).
+    #[inline(always)]
+    pub(crate) fn search_input(&self, b: u8) -> Result<usize, usize> {
+        use std::cmp::Ordering;
+        use self::State::*;
+        let cmp_single = |inp: u8| match inp.cmp(&b) {
+            Ordering::Equal => Ok(0),
+            Ordering::Greater => Err(0),
+            Ordering::Less => Err(1),
+        };
+        match self.state {
+            OneTransNext(s) => cmp_single(s.input(self)),
+            OneTrans(s) => cmp_single(s.input(self)),
+            AnyTrans(s) => s.search_input(self, b),
+            EmptyFinal => Err(0),
+        }
+    }
+
     /// Returns the transition address of the `i`th transition.
     #[inline(always)]
     pub fn transition_addr(&self, i: usize) -> CompiledAddr {
@@ -642,6 +664,17 @@ impl StateAnyTrans {
         unpack_delta(&node.data[at..], tsize, node.end)
     }
 
+    /// Transition input bytes in descending order:
+    /// element `ntrans - 1 - i` is the input byte of transition `i`.
+    #[inline(always)]
+    fn inputs_descending<'a>(self, node: &'a Node) -> &'a [u8] {
+        let end = node.start
+            - self.ntrans_len()
+            - 1 // pack size
+            - self.trans_index_size(node.version, node.ntrans);
+        &node.data[end - node.ntrans..end]
+    }
+
     #[inline(always)]
     fn input(self, node: &Node, i: usize) -> u8 {
         let at = node.start
@@ -677,6 +710,22 @@ impl StateAnyTrans {
                 .iter()
                 .position(|&b2| b == b2)
                 .map(|i| node.ntrans - i - 1)
+        }
+    }
+
+    #[inline(always)]
+    fn search_input(self, node: &Node, b: u8) -> Result<usize, usize> {
+        if node.ntrans > TRANS_INDEX_THRESHOLD {
+            if let Some(i) = self.find_input(node, b) {
+                return Ok(i);
+            }
+        }
+        match self
+            .inputs_descending(node)
+            .binary_search_by(|&inp| b.cmp(&inp))
+        {
+            Ok(i) => Ok(node.ntrans - 1 - i),
+            Err(i) => Err(node.ntrans - i),
         }
     }
 
