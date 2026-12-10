@@ -80,13 +80,23 @@ impl Regex {
     /// used with the `search` method of any finite state transducer.
     #[inline]
     pub fn new(re: &str) -> Result<Regex, Error> {
-        Regex::with_size_limit(10 * (1 << 20), re)
+        Regex::with_state_limit(re, dfa::DEFAULT_STATE_LIMIT)
     }
 
-    fn with_size_limit(size: usize, re: &str) -> Result<Regex, Error> {
+    /// Like [`Regex::new`], but caps the automaton at `state_limit` DFA states
+    /// instead of the default 1,000.
+    ///
+    /// Each state costs at least 2KB while the automaton is built, and building
+    /// time grows with the number of states. Past the cap, an
+    /// `Error::TooManyStates` is returned.
+    pub fn with_state_limit(re: &str, state_limit: usize) -> Result<Regex, Error> {
+        Regex::with_limits(10 * (1 << 20), state_limit, re)
+    }
+
+    fn with_limits(size: usize, state_limit: usize, re: &str) -> Result<Regex, Error> {
         let hir = regex_syntax::Parser::new().parse(re)?;
         let insts = self::compile::Compiler::new(size).compile(&hir)?;
-        let dfa = self::dfa::DfaBuilder::new(insts).build()?;
+        let dfa = self::dfa::DfaBuilder::new(insts, state_limit).build()?;
         Ok(Regex {
             original: re.to_owned(),
             dfa,

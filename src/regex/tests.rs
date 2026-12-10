@@ -164,6 +164,26 @@ fn test_error_conditions() {
     ));
 }
 
+// `[ab]*a[ab]{10}` has to remember the last 11 bytes: 2^11 DFA states.
+const EXPONENTIAL: &str = "[ab]*a[ab]{10}";
+
+#[test]
+fn test_default_state_limit_rejects_large_automaton() {
+    assert!(matches!(
+        Regex::new(EXPONENTIAL),
+        Err(Error::TooManyStates(1_000))
+    ));
+}
+
+#[test]
+fn test_raised_state_limit_accepts_large_automaton() {
+    assert!(Regex::with_state_limit(EXPONENTIAL, 4_096).is_ok());
+    assert!(matches!(
+        Regex::with_state_limit(EXPONENTIAL, 2_000),
+        Err(Error::TooManyStates(2_000))
+    ));
+}
+
 /// Evaluates full-string matches directly on `Hir` by tracking reachable
 /// byte offsets, used as a reference oracle against `Regex`.
 fn hir_matches(hir: &regex_syntax::hir::Hir, input: &str) -> bool {

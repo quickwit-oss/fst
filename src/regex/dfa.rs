@@ -6,8 +6,9 @@ use super::sparse::SparseSet;
 use super::Error;
 use super::Inst;
 
+/// Default cap on the number of DFA states; each state costs at least 2KB.
 /// With deduplicate_insts, this is quite unlikely to be hit.
-const STATE_LIMIT: usize = 1_000; // currently at least 2MB >_<
+pub(crate) const DEFAULT_STATE_LIMIT: usize = 1_000;
 
 /// Deduplicates NFA instructions by finding equivalent branches and merging them into a single
 /// branch.
@@ -33,7 +34,7 @@ const STATE_LIMIT: usize = 1_000; // currently at least 2MB >_<
 /// `.*` matches only valid UTF-8 sequences (excluding `\n`), so each `.`
 /// expands into multiple UTF-8 byte branches.
 ///
-/// Without this optimization `DfaBuilder` may exceed `STATE_LIMIT`.
+/// Without this optimization `DfaBuilder` may exceed its state limit.
 ///
 /// Note: We have a single common `Inst::Match` at the last entry of `insts`.
 /// `Compiler::compile` (`src/regex/compile.rs`) appends this.
@@ -131,6 +132,7 @@ fn deduplicate_insts(insts: &mut [Inst]) {
 pub struct DfaBuilder {
     dfa: Dfa,
     cache: HashMap<Vec<usize>, usize>,
+    state_limit: usize,
 }
 
 pub struct Dfa {
@@ -145,7 +147,7 @@ struct State {
 }
 
 impl DfaBuilder {
-    pub fn new(mut insts: Vec<Inst>) -> Self {
+    pub fn new(mut insts: Vec<Inst>, state_limit: usize) -> Self {
         deduplicate_insts(&mut insts);
         DfaBuilder {
             dfa: Dfa {
@@ -153,6 +155,7 @@ impl DfaBuilder {
                 states: Vec::with_capacity(16),
             },
             cache: HashMap::with_capacity(1024),
+            state_limit,
         }
     }
 
@@ -172,8 +175,8 @@ impl DfaBuilder {
                         states.push(ns);
                     }
                 }
-                if self.dfa.states.len() > STATE_LIMIT {
-                    return Err(Error::TooManyStates(STATE_LIMIT));
+                if self.dfa.states.len() > self.state_limit {
+                    return Err(Error::TooManyStates(self.state_limit));
                 }
             }
         }
