@@ -95,26 +95,26 @@ impl Regex {
 }
 
 impl Automaton for Regex {
-    type State = Option<usize>;
+    type State = u16;
 
     #[inline]
-    fn start(&self) -> Option<usize> {
-        Some(0)
+    fn start(&self) -> u16 {
+        self.dfa.start()
     }
 
     #[inline]
-    fn is_match(&self, state: &Option<usize>) -> bool {
-        state.map(|state| self.dfa.is_match(state)).unwrap_or(false)
+    fn is_match(&self, state: &u16) -> bool {
+        self.dfa.is_match(*state)
     }
 
     #[inline]
-    fn can_match(&self, state: &Option<usize>) -> bool {
-        state.is_some()
+    fn can_match(&self, state: &u16) -> bool {
+        self.dfa.can_match(*state)
     }
 
     #[inline]
-    fn accept(&self, state: &Option<usize>, byte: u8) -> Option<usize> {
-        state.and_then(|state| self.dfa.accept(state, byte))
+    fn accept(&self, state: &u16, byte: u8) -> u16 {
+        self.dfa.accept(*state, byte)
     }
 }
 
